@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+chroma_db
+logs/*.log*
+tests
+requirements-dev.txt
