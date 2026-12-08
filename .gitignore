@@ -18,3 +18,8 @@ logs/*.log.*
 # IDE / Editor specific
 .vscode/
 .idea/
+.venv/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/

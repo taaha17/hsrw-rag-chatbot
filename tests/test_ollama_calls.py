@@ -1,0 +1,95 @@
+"""The Ollama HTTP calls are replaced with fakes, so these tests run without a model server."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import requests
+
+import chat
+import utils
+from config import CHAT_MODEL, OLLAMA_URL
+
+
+class FakeResponse:
+    def __init__(self, payload, status=200):
+        self._payload = payload
+        self.status_code = status
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(response=self)
+
+    def json(self):
+        return self._payload
+
+
+def test_chat_response_sends_expected_request(monkeypatch):
+    calls = []
+
+    def fake_post(url, json, timeout):
+        calls.append((url, json))
+        return FakeResponse({"message": {"content": "Signals and Systems is on Monday at 14:00."}})
+
+    monkeypatch.setattr(chat.requests, "post", fake_post)
+    history = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello!"}]
+
+    answer = chat.generate_chat_response(
+        "schedule context", history, "When is Signals and Systems?", hardcoded_list=["CI_3.02: Signals and systems"]
+    )
+
+    assert answer == "Signals and Systems is on Monday at 14:00."
+    url, payload = calls[0]
+    assert url == f"{OLLAMA_URL}/api/chat"
+    assert payload["model"] == CHAT_MODEL
+    assert payload["stream"] is False
+    roles = [m["role"] for m in payload["messages"]]
+    assert roles == ["system", "user", "assistant", "user"]
+    assert payload["messages"][-1]["content"] == "When is Signals and Systems?"
+    assert "CI_3.02: Signals and systems" in payload["messages"][0]["content"]
+
+
+def test_chat_response_reports_unreachable_ollama(monkeypatch):
+    def fake_post(*args, **kwargs):
+        raise requests.exceptions.ConnectionError("connection refused")
+
+    monkeypatch.setattr(chat.requests, "post", fake_post)
+    answer = chat.generate_chat_response("", [], "hello")
+    assert answer.startswith("❌ Chat Error: Could not connect to Ollama")
+
+
+def test_chat_response_handles_unexpected_payload(monkeypatch):
+    monkeypatch.setattr(chat.requests, "post", lambda *a, **k: FakeResponse({"error": "model not found"}))
+    assert chat.generate_chat_response("", [], "hello") == "❌ Chat Error: Unexpected response format from LLM"
+
+
+def test_embeddings_call_ollama_once_per_text(monkeypatch):
+    calls = []
+
+    def fake_post(url, json, timeout):
+        calls.append((url, json))
+        return FakeResponse({"embedding": [0.1, 0.2, 0.3]})
+
+    monkeypatch.setattr(utils.requests, "post", fake_post)
+    emb = utils.HttpOllamaEmbeddings(model="all-minilm")
+
+    assert emb.embed_documents(["a", "b"]) == [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
+    assert emb.embed_query("c") == [0.1, 0.2, 0.3]
+    assert [c[0] for c in calls] == [f"{OLLAMA_URL}/api/embeddings"] * 3
+    assert calls[0][1] == {"model": "all-minilm", "prompt": "a"}
+
+
+def test_embeddings_return_empty_vector_on_http_error(monkeypatch):
+    monkeypatch.setattr(utils.requests, "post", lambda *a, **k: FakeResponse({}, status=500))
+    assert utils.HttpOllamaEmbeddings(model="all-minilm").embed_query("x") == []
+
+
+def test_ollama_url_can_be_set_from_environment():
+    root = Path(__file__).resolve().parent.parent
+    env = {**os.environ, "OLLAMA_URL": "http://ollama:11434/"}
+    out = subprocess.run(
+        [sys.executable, "-c", "import config, utils; print(config.OLLAMA_URL); print(utils.OLLAMA_URL)"],
+        cwd=root, env=env, capture_output=True, text=True, check=True,
+    )
+    assert out.stdout.split() == ["http://ollama:11434", "http://ollama:11434"]

@@ -5,3 +5,7 @@ line-length = 120
 [tool.ruff.lint]
 # Pyflakes plus the pycodestyle checks that catch real mistakes; style-only rules are left out.
 select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
