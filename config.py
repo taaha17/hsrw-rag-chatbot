@@ -29,6 +29,10 @@ os.makedirs(LOGS_FOLDER, exist_ok=True)
 OLLAMA_URL = (os.getenv("OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
 EMBEDDING_MODEL = "all-minilm"
 CHAT_MODEL = "llama3.2"
+# Ollama defaults to 4096 tokens; prompts with handbook sections and history need more
+CHAT_CONTEXT_TOKENS = 8192
+# the first request after start-up also waits for Ollama to load the model
+CHAT_TIMEOUT_SECONDS = 180
 
 # rag settings
 # regex pattern to match module codes like "CI_1.02 Module Name"

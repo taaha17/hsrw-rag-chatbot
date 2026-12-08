@@ -39,7 +39,7 @@ from config import (
     chat_log,
     debug_log
 )
-from utils import HttpOllamaEmbeddings
+from utils import HttpOllamaEmbeddings, handbook_docs_for_module
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_classic.retrievers.ensemble import EnsembleRetriever
@@ -330,7 +330,7 @@ No schedule information available for this module in the current academic year.
 """
                 
                 # Retrieve detailed module info from RAG (handbook content)
-                retrieved_docs = ensemble_retriever.invoke(f"{module_code} {module_name}")
+                retrieved_docs = handbook_docs_for_module(vectorstore, ensemble_retriever, module_code, module_name)
                 
                 # Append handbook details after schedule
                 context += format_module_details_from_rag(module_code, module_name, retrieved_docs)

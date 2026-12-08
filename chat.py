@@ -33,13 +33,15 @@ from logic_engine import (
     get_schedule_for_day,
     detect_query_intent
 )
-from utils import HttpOllamaEmbeddings
+from utils import HttpOllamaEmbeddings, handbook_docs_for_module
 from config import (
     DB_PATH,
     MODULE_MAP_PATH,
     CLASS_SCHEDULE_PATH,
     EMBEDDING_MODEL,
     CHAT_MODEL,
+    CHAT_CONTEXT_TOKENS,
+    CHAT_TIMEOUT_SECONDS,
     OLLAMA_URL,
     chat_log,
     debug_log,
@@ -295,7 +297,8 @@ student question: {question}
     data = {
         "model": CHAT_MODEL,
         "messages": messages,
-        "stream": False
+        "stream": False,
+        "options": {"num_ctx": CHAT_CONTEXT_TOKENS},
     }
     
     try:
@@ -306,7 +309,7 @@ student question: {question}
             content_type = type(content).__name__
             debug_log.debug(f"  Msg {i}: role={msg.get('role')}, type={content_type}, len={len(str(content))}")
         
-        response = requests.post(f"{OLLAMA_URL}/api/chat", json=data, timeout=60)
+        response = requests.post(f"{OLLAMA_URL}/api/chat", json=data, timeout=CHAT_TIMEOUT_SECONDS)
         response.raise_for_status()  # Raise exception for bad status codes
         
         bot_response = response.json()["message"]["content"]
@@ -318,6 +321,9 @@ student question: {question}
         
         return bot_response
         
+    except requests.exceptions.Timeout:
+        debug_log.error(f"Ollama did not answer within {CHAT_TIMEOUT_SECONDS}s")
+        return "❌ Chat Error: The language model took too long to answer. Please try again in a moment."
     except requests.exceptions.RequestException as e:
         error_msg = f"Ollama API error: {str(e)}"
         debug_log.error(error_msg)
@@ -512,7 +518,7 @@ Ask the user: "Which semester are you in?"
                     
                     # Retrieve detailed module info from RAG using the MODULE NAME, not the user query
                     # This ensures we get the module's content, not random matches for "who teaches"
-                    retrieved_docs = ensemble_retriever.invoke(f"{module_code} {module_name}")
+                    retrieved_docs = handbook_docs_for_module(vectorstore, ensemble_retriever, module_code, module_name)
                     
                     # Use structured formatter for module details
                     context = format_module_details_from_rag(module_code, module_name, retrieved_docs)

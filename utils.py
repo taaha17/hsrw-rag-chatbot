@@ -13,6 +13,7 @@ Why custom implementation?
 """
 
 import requests
+from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
 from config import OLLAMA_URL
@@ -70,3 +71,17 @@ class HttpOllamaEmbeddings(Embeddings):
         Generates an embedding for a single query.
         """
         return self._embed([text])[0]
+
+
+def handbook_docs_for_module(vectorstore, retriever, module_code, module_name):
+    """
+    Returns the handbook section of one module, looked up by its module code.
+
+    Searching with the module name instead returns several whole sections (about 20,000
+    characters), which overflows the chat model's context so the relevant part gets cut off.
+    Falls back to search when the handbook has no section with that code.
+    """
+    found = vectorstore.get(where={"code": module_code})
+    if found["documents"]:
+        return [Document(page_content=t, metadata=m) for t, m in zip(found["documents"], found["metadatas"])]
+    return retriever.invoke(f"{module_code} {module_name}")

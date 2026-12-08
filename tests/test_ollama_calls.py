@@ -10,7 +10,7 @@ import requests
 
 import chat
 import utils
-from config import CHAT_MODEL, OLLAMA_URL
+from config import CHAT_CONTEXT_TOKENS, CHAT_MODEL, OLLAMA_URL
 
 
 class FakeResponse:
@@ -46,6 +46,7 @@ def test_chat_response_sends_expected_request(monkeypatch):
     assert url == f"{OLLAMA_URL}/api/chat"
     assert payload["model"] == CHAT_MODEL
     assert payload["stream"] is False
+    assert payload["options"]["num_ctx"] == CHAT_CONTEXT_TOKENS
     roles = [m["role"] for m in payload["messages"]]
     assert roles == ["system", "user", "assistant", "user"]
     assert payload["messages"][-1]["content"] == "When is Signals and Systems?"
@@ -59,6 +60,14 @@ def test_chat_response_reports_unreachable_ollama(monkeypatch):
     monkeypatch.setattr(chat.requests, "post", fake_post)
     answer = chat.generate_chat_response("", [], "hello")
     assert answer.startswith("❌ Chat Error: Could not connect to Ollama")
+
+
+def test_chat_response_reports_a_slow_model_separately(monkeypatch):
+    def fake_post(*args, **kwargs):
+        raise requests.exceptions.ReadTimeout("read timed out")
+
+    monkeypatch.setattr(chat.requests, "post", fake_post)
+    assert "took too long" in chat.generate_chat_response("", [], "hello")
 
 
 def test_chat_response_handles_unexpected_payload(monkeypatch):
@@ -99,3 +108,37 @@ def test_ollama_url_can_be_set_from_environment():
         cwd=root, env=env, capture_output=True, text=True, check=True,
     )
     assert out.stdout.split() == ["http://ollama:11434", "http://ollama:11434"]
+
+
+class FakeVectorStore:
+    def __init__(self, sections):
+        self.sections = sections
+
+    def get(self, where):
+        code = where["code"]
+        docs = [(text, {"code": c}) for c, text in self.sections if c == code]
+        return {"documents": [d[0] for d in docs], "metadatas": [d[1] for d in docs]}
+
+
+class FakeRetriever:
+    def __init__(self):
+        self.queries = []
+
+    def invoke(self, query):
+        self.queries.append(query)
+        return ["search result"]
+
+
+def test_module_details_come_from_its_own_handbook_section():
+    store = FakeVectorStore([("CI_3.09", "Data science section"), ("CI_3.03", "Data management section")])
+    retriever = FakeRetriever()
+    docs = utils.handbook_docs_for_module(store, retriever, "CI_3.09", "Data science")
+    assert [d.page_content for d in docs] == ["Data science section"]
+    assert retriever.queries == []
+
+
+def test_module_details_fall_back_to_search_without_a_section():
+    retriever = FakeRetriever()
+    docs = utils.handbook_docs_for_module(FakeVectorStore([]), retriever, "CI_9.99", "Unknown")
+    assert docs == ["search result"]
+    assert retriever.queries == ["CI_9.99 Unknown"]
