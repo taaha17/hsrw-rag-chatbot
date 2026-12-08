@@ -25,7 +25,8 @@ LOGS_FOLDER = os.path.join(BASE_DIR, "logs")
 os.makedirs(LOGS_FOLDER, exist_ok=True)
 
 # ollama configuration
-OLLAMA_URL = "http://127.0.0.1:11434"
+# override with the OLLAMA_URL env var, e.g. when Ollama runs on the Docker host
+OLLAMA_URL = (os.getenv("OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
 EMBEDDING_MODEL = "all-minilm"
 CHAT_MODEL = "llama3.2"
 

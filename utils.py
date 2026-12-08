@@ -15,10 +15,7 @@ Why custom implementation?
 import requests
 from langchain_core.embeddings import Embeddings
 
-# --- CONFIGURATION ---
-# Note: This URL should match the OLLAMA_URL in config.py
-# Keeping it here for module independence, but consider importing from config in production
-OLLAMA_URL = "http://127.0.0.1:11434"
+from config import OLLAMA_URL
 
 class HttpOllamaEmbeddings(Embeddings):
     """
