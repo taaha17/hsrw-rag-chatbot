@@ -13,6 +13,7 @@ Usage:
     python run.py --ingest     # Only run ingestion, don't start app
 """
 
+import os
 import sys
 import shutil
 import subprocess
@@ -58,7 +59,10 @@ def run_app():
     print("🚀 LAUNCHING ZERO WEB APPLICATION")
     print("="*80 + "\n")
     
-    # This will run the app in the current process (blocking)
+    if os.name == "posix":
+        # replace this process with the app so `docker stop` signals reach it directly
+        os.execv(sys.executable, [sys.executable, str(APP_SCRIPT)])
+
     result = subprocess.run([sys.executable, str(APP_SCRIPT)])
     return result.returncode == 0
 
