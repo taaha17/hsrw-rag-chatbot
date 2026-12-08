@@ -3,7 +3,7 @@ Zero - Master Run Script
 ========================
 
 This script automates the complete startup process for the Zero chatbot:
-1. Checks if data files exist (module_map.json, class_schedule.json)
+1. Checks if data files and the vector database exist (module_map.json, class_schedule.json, chroma_db/)
 2. If missing or --force flag is provided, runs ingestion (ingest.py)
 3. Launches the Gradio web interface (app.py)
 
@@ -14,6 +14,7 @@ Usage:
 """
 
 import sys
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -30,7 +31,7 @@ APP_SCRIPT = PROJECT_ROOT / "app.py"
 
 def check_data_exists():
     """Check if required data files exist."""
-    return MODULE_MAP.exists() and CLASS_SCHEDULE.exists()
+    return MODULE_MAP.exists() and CLASS_SCHEDULE.exists() and DB_PATH.exists()
 
 
 def run_ingestion():
@@ -43,6 +44,8 @@ def run_ingestion():
     
     if result.returncode != 0:
         print("\n❌ Ingestion failed!")
+        # a half-built database would make the next start skip ingestion and crash
+        shutil.rmtree(DB_PATH, ignore_errors=True)
         return False
     
     print("\n✅ Ingestion completed successfully!")
