@@ -1,7 +1,7 @@
 """
 Offline evaluation of the structured part of the pipeline (no Ollama needed).
 
-For a fixed set of student questions it measures:
+For two fixed sets of student questions it measures:
 - intent accuracy: detect_query_intent() picks the expected route
 - module match accuracy: find_code_by_name() finds the expected module code
 - timetable hit rate: for timetable questions about one module, the same lookup chain
@@ -20,7 +20,9 @@ from config import CLASS_SCHEDULE_PATH, MODULE_MAP_PATH  # noqa: E402
 from logic_engine import detect_query_intent, find_code_by_name, get_schedule_for_module  # noqa: E402
 
 # (question, expected intent, expected module code or None)
-CASES = [
+# DEV_CASES were used while improving the matching code. HOLDOUT_CASES were written before
+# those changes and never used to tune them, so they show how well the rules generalise.
+DEV_CASES = [
     ("When is my Signals and Systems lecture?", "schedule", "CI_3.02"),
     ("what time is physics on monday", "schedule", "CI_1.07"),
     ("Where is the Data Science class?", "schedule", "CI_3.09"),
@@ -54,19 +56,50 @@ CASES = [
     ("How do I register for exams?", "general", None),
 ]
 
+HOLDOUT_CASES = [
+    ("what time does machine learning start on tuesday", "schedule", "CI_W.10"),
+    ("where do I go for the control engineering lecture", "schedule", "CI_W.09"),
+    ("who teaches the communication security class", "schedule", "CI_W.03"),
+    ("when is analysis and discrete maths", "schedule", "CI_1.05"),
+    ("which day is the embedded systems exercise", "schedule", "CI_5.01"),
+    ("room for data management lecture?", "schedule", "CI_3.03"),
+    ("What time is the interdisciplinary project meeting?", "schedule", "CI_5.03"),
+    ("Where is the scientific programming exercise held?", "schedule", "CI_1.09"),
+    ("communication systems timetable", "schedule", "CI_5.02"),
+    ("When do I have Software Engineering on Thursday?", "schedule", "CI_3.07"),
+    ("Which professor teaches Fundamentals of business administration?", "schedule", "CI_W.06"),
+    ("what's my schedule on wednesday", "schedule", None),
+    ("Do I have anything on Friday morning in semester 5?", "schedule", None),
+    ("What courses are in the 7th semester?", "modules_list", None),
+    ("Which subjects will I have next semester?", "modules_list", None),
+    ("Show all modules for semester 6", "modules_list", None),
+    ("What are my modules in the summer semester?", "modules_list", None),
+    ("list the electives", "modules_list", None),
+    ("How many credits is Computer Architecture?", "module_info", "CI_2.08"),
+    ("What are the entry requirements for Distributed systems?", "module_info", "CI_4.03"),
+    ("Tell me about the Bachelor thesis", "module_info", "CI_7.04"),
+    ("What topics does Linear algebra and graph theory cover?", "module_info", "CI_2.05"),
+    ("Explain the Innovative technologies module", "module_info", "CI_W.08"),
+    ("What is the workload of the Internship?", "module_info", "CI_6.01"),
+    ("What's the content of Advanced modelling and simulation?", "module_info", "CI_W.05"),
+    ("Is there an exam in Project management?", "module_info", "CI_K.01"),
+    ("What do I learn in Analog and digital signal processing?", "module_info", "CI_4.01"),
+    ("Tell me about OOP", "module_info", "CI_2.03"),
+    ("Good morning!", "general", None),
+    ("How long is the bachelor program?", "general", None),
+    ("Who can help me with enrolment?", "general", None),
+]
 
-def main():
-    module_map = json.loads(Path(MODULE_MAP_PATH).read_text(encoding="utf-8"))
-    schedule = json.loads(Path(CLASS_SCHEDULE_PATH).read_text(encoding="utf-8"))
 
+def evaluate(cases, module_map, schedule):
     intent_ok = code_total = code_ok = tt_total = tt_ok = 0
-    failures = []
+    misses = []
 
-    for question, want_intent, want_code in CASES:
+    for question, want_intent, want_code in cases:
         got_intent = detect_query_intent(question)["intent"]
         intent_ok += got_intent == want_intent
         if got_intent != want_intent:
-            failures.append(f"intent  | {question!r}: expected {want_intent}, got {got_intent}")
+            misses.append(f"intent    | {question!r}: expected {want_intent}, got {got_intent}")
 
         if want_code is None:
             continue
@@ -74,25 +107,41 @@ def main():
         got_code = find_code_by_name(question, module_map)
         code_ok += got_code == want_code
         if got_code != want_code:
-            failures.append(f"module  | {question!r}: expected {want_code}, got {got_code}")
+            misses.append(f"module    | {question!r}: expected {want_code}, got {got_code}")
 
         if want_intent == "schedule":
             tt_total += 1
             hits = get_schedule_for_module(module_map.get(got_code, ""), schedule, got_code) if got_code else []
             tt_ok += bool(hits)
             if not hits:
-                failures.append(f"timetable | {question!r}: no classes found for {got_code}")
+                misses.append(f"timetable | {question!r}: no classes found for {got_code}")
+
+    return {
+        "intent": (intent_ok, len(cases)),
+        "module": (code_ok, code_total),
+        "timetable": (tt_ok, tt_total),
+        "misses": misses,
+    }
+
+
+def main():
+    module_map = json.loads(Path(MODULE_MAP_PATH).read_text(encoding="utf-8"))
+    schedule = json.loads(Path(CLASS_SCHEDULE_PATH).read_text(encoding="utf-8"))
 
     def pct(ok, total):
         return f"{ok}/{total} = {ok / total:.0%}"
 
-    print(f"Questions: {len(CASES)}")
-    print(f"Intent accuracy:       {pct(intent_ok, len(CASES))}")
-    print(f"Module match accuracy: {pct(code_ok, code_total)}")
-    print(f"Timetable hit rate:    {pct(tt_ok, tt_total)}")
-    if failures:
-        print("\nMisses:")
-        print("\n".join(f"  {f}" for f in failures))
+    for name, cases in [("Dev set", DEV_CASES), ("Held-out set", HOLDOUT_CASES)]:
+        r = evaluate(cases, module_map, schedule)
+        print(f"{name} ({len(cases)} questions)")
+        print(f"  Intent accuracy:       {pct(*r['intent'])}")
+        print(f"  Module match accuracy: {pct(*r['module'])}")
+        print(f"  Timetable hit rate:    {pct(*r['timetable'])}")
+        if r["misses"]:
+            print("  Misses:")
+            for miss in r["misses"]:
+                print(f"    {miss}")
+        print()
 
 
 if __name__ == "__main__":
