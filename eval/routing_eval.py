@@ -1,7 +1,7 @@
 """
 Offline evaluation of the structured part of the pipeline (no Ollama needed).
 
-For two fixed sets of student questions it measures:
+For three fixed sets of student questions it measures:
 - intent accuracy: detect_query_intent() picks the expected route
 - module match accuracy: find_code_by_name() finds the expected module code
 - timetable hit rate: for timetable questions about one module, the same lookup chain
@@ -91,12 +91,58 @@ HOLDOUT_CASES = [
 ]
 
 
+# Written by a different language model that was given only the intent definitions and
+# data/module_map.json, never the code. Added after the matching changes and used unedited.
+BLIND_CASES = [
+    ("when is the signals and systems lecture", "schedule", "CI_3.02"),
+    ("what time does the microprocessor lab start", "schedule", "CI_3.08"),
+    ("which room is data management in", "schedule", "CI_3.03"),
+    ("who teaches embedded systems this semester", "schedule", "CI_5.01"),
+    ("do i have machine learning on thursday", "schedule", "CI_W.10"),
+    ("what do i have on monday", "schedule", None),
+    ("when does the scientific programming class meet", "schedule", "CI_1.09"),
+    ("is there a software engineering lecture on friday", "schedule", "CI_3.07"),
+    ("where is control engineering held", "schedule", "CI_W.09"),
+    ("when is the interdisciplinary project meeting this week", "schedule", "CI_5.03"),
+    ("what day is the bachelor workshop", "schedule", "CI_7.01"),
+    ("show me my timetable for this week", "schedule", None),
+    ("at what time is the higher mathematics lecture", "schedule", "CI_3.06"),
+    ("which professor teaches communication systems", "schedule", "CI_5.02"),
+    ("which modules do i have in the third semester", "modules_list", None),
+    ("what elective courses can i take in the winter semester", "modules_list", None),
+    ("list all courses in semester 5", "modules_list", None),
+    ("which subjects are part of the first semester", "modules_list", None),
+    ("what modules are offered in the summer semester", "modules_list", None),
+    ("which electives are available for infotronic students", "modules_list", None),
+    ("what courses do i take in semester 7", "modules_list", None),
+    ("show me all modules of the second semester", "modules_list", None),
+    ("what is signals and systems about", "module_info", "CI_3.02"),
+    ("how many credits does machine learning give", "module_info", "CI_W.10"),
+    ("what are the prerequisites for control engineering", "module_info", "CI_W.09"),
+    ("what do i learn in data science", "module_info", "CI_3.09"),
+    ("how is the exam for fundamentals of business administration", "module_info", "CI_W.06"),
+    ("what is the workload of embedded systems", "module_info", "CI_5.01"),
+    ("what topics does computer architecture cover", "module_info", "CI_2.08"),
+    ("what is the content of the microprocessor laboratory", "module_info", "CI_3.08"),
+    ("how many ects is scientific programming worth", "module_info", "CI_1.09"),
+    ("what does the bachelor thesis module include", "module_info", "CI_7.04"),
+    ("tell me about communication security", "module_info", "CI_W.03"),
+    ("what is taught in physics mechanics electricity and magnetism", "module_info", "CI_1.07"),
+    ("hello, what can you help me with", "general", None),
+    ("how do i enrol in a module", "general", None),
+    ("where is the campus cafeteria", "general", None),
+    ("when is the deadline to register for exams", "general", None),
+    ("thanks for the help", "general", None),
+    ("who do i contact about my internship", "general", None),
+]
+
+
 def evaluate(cases, module_map, schedule):
     intent_ok = code_total = code_ok = tt_total = tt_ok = 0
     misses = []
 
     for question, want_intent, want_code in cases:
-        got_intent = detect_query_intent(question)["intent"]
+        got_intent = detect_query_intent(question, module_map)["intent"]
         intent_ok += got_intent == want_intent
         if got_intent != want_intent:
             misses.append(f"intent    | {question!r}: expected {want_intent}, got {got_intent}")
@@ -131,7 +177,7 @@ def main():
     def pct(ok, total):
         return f"{ok}/{total} = {ok / total:.0%}"
 
-    for name, cases in [("Dev set", DEV_CASES), ("Held-out set", HOLDOUT_CASES)]:
+    for name, cases in [("Dev set", DEV_CASES), ("Held-out set", HOLDOUT_CASES), ("Blind set", BLIND_CASES)]:
         r = evaluate(cases, module_map, schedule)
         print(f"{name} ({len(cases)} questions)")
         print(f"  Intent accuracy:       {pct(*r['intent'])}")
