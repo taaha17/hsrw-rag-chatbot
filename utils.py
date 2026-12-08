@@ -9,13 +9,16 @@ Why custom implementation?
 - Better timeout handling for large documents
 - Explicit error messages for debugging
 - Compatible with LangChain's Embeddings interface
-- Can be easily modified for batch processing improvements
+- Sends texts in batches
 """
 
 import requests
 from langchain_core.embeddings import Embeddings
 
 from config import OLLAMA_URL
+
+EMBED_BATCH_SIZE = 32
+
 
 class HttpOllamaEmbeddings(Embeddings):
     """
@@ -32,34 +35,38 @@ class HttpOllamaEmbeddings(Embeddings):
     def __init__(self, model: str):
         self.model = model
 
-    def _get_embedding(self, text: str):
+    def _embed(self, texts):
         """
-        Generates an embedding for a single piece of text.
+        Embeds a batch of texts with Ollama's /api/embed endpoint.
+
+        Ollama cuts each input to the model's context length (256 tokens for all-minilm), so long
+        handbook sections are embedded from their beginning, where the module name and code are.
+        Errors are raised rather than turned into empty vectors, which ChromaDB would reject later
+        with a much less helpful message.
         """
         try:
             response = requests.post(
-                f"{OLLAMA_URL}/api/embeddings",
-                json={"model": self.model, "prompt": text},
-                timeout=120
+                f"{OLLAMA_URL}/api/embed",
+                json={"model": self.model, "input": texts},
+                timeout=300,
             )
             response.raise_for_status()
-            return response.json()["embedding"]
         except requests.exceptions.RequestException as e:
-            print(f"❌ HTTP Request failed: {e}")
-            return []
-        except Exception as e:
-            print(f"❌ An unexpected error occurred: {e}")
-            return []
+            detail = e.response.text if e.response is not None else str(e)
+            raise RuntimeError(f"Ollama embedding request to {OLLAMA_URL} failed: {detail}") from e
+        return response.json()["embeddings"]
 
     def embed_documents(self, texts):
         """
         Generates embeddings for a list of documents.
         """
-        # TODO: Investigate batch embedding with Ollama for better performance.
-        return [self._get_embedding(t) for t in texts]
+        vectors = []
+        for i in range(0, len(texts), EMBED_BATCH_SIZE):
+            vectors.extend(self._embed(texts[i:i + EMBED_BATCH_SIZE]))
+        return vectors
 
     def embed_query(self, text):
         """
         Generates an embedding for a single query.
         """
-        return self._get_embedding(text)
+        return self._embed([text])[0]

@@ -5,6 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import requests
 
 import chat
@@ -16,6 +17,7 @@ class FakeResponse:
     def __init__(self, payload, status=200):
         self._payload = payload
         self.status_code = status
+        self.text = str(payload)
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -64,25 +66,29 @@ def test_chat_response_handles_unexpected_payload(monkeypatch):
     assert chat.generate_chat_response("", [], "hello") == "❌ Chat Error: Unexpected response format from LLM"
 
 
-def test_embeddings_call_ollama_once_per_text(monkeypatch):
+def test_embeddings_are_requested_in_batches(monkeypatch):
     calls = []
 
     def fake_post(url, json, timeout):
         calls.append((url, json))
-        return FakeResponse({"embedding": [0.1, 0.2, 0.3]})
+        return FakeResponse({"embeddings": [[0.1, 0.2] for _ in json["input"]]})
 
     monkeypatch.setattr(utils.requests, "post", fake_post)
+    monkeypatch.setattr(utils, "EMBED_BATCH_SIZE", 2)
     emb = utils.HttpOllamaEmbeddings(model="all-minilm")
 
-    assert emb.embed_documents(["a", "b"]) == [[0.1, 0.2, 0.3], [0.1, 0.2, 0.3]]
-    assert emb.embed_query("c") == [0.1, 0.2, 0.3]
-    assert [c[0] for c in calls] == [f"{OLLAMA_URL}/api/embeddings"] * 3
-    assert calls[0][1] == {"model": "all-minilm", "prompt": "a"}
+    assert emb.embed_documents(["a", "b", "c"]) == [[0.1, 0.2]] * 3
+    assert emb.embed_query("d") == [0.1, 0.2]
+    assert [c[0] for c in calls] == [f"{OLLAMA_URL}/api/embed"] * 3
+    assert [c[1]["input"] for c in calls] == [["a", "b"], ["c"], ["d"]]
+    assert calls[0][1]["model"] == "all-minilm"
 
 
-def test_embeddings_return_empty_vector_on_http_error(monkeypatch):
+def test_embedding_errors_are_raised_not_hidden(monkeypatch):
+    # an empty vector used to be returned here, and ChromaDB later failed with an unrelated-looking error
     monkeypatch.setattr(utils.requests, "post", lambda *a, **k: FakeResponse({}, status=500))
-    assert utils.HttpOllamaEmbeddings(model="all-minilm").embed_query("x") == []
+    with pytest.raises(RuntimeError, match="Ollama embedding request"):
+        utils.HttpOllamaEmbeddings(model="all-minilm").embed_query("x")
 
 
 def test_ollama_url_can_be_set_from_environment():
