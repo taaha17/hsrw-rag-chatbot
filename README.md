@@ -38,7 +38,7 @@ flowchart TD
     L --> A[Answer]
 ```
 
-1. **Ingestion** (`ingest.py`) reads the official PDFs in `data/`. It parses the class schedule into structured JSON (day, time, room, professor), builds a module code to name map from the module handbook, and stores chunks of the handbook and the examination regulations as embeddings in a ChromaDB vector database.
+1. **Ingestion** (`ingest.py`) reads the official PDFs in `data/`. It parses the class schedule into structured JSON (day, time, room, professor) by placing each word in its table column by position, so module and lecturer names that wrap onto a second line are joined correctly, builds a module code to name map from the module handbook, and stores chunks of the handbook and the examination regulations as embeddings in a ChromaDB vector database.
 2. **Intent routing** (`logic_engine.py`) classifies each question with keyword rules, extracts the semester ("3rd semester", "winter") and fuzzy-matches module names to module codes (for example "signals and systems" to `CI_3.02`).
 3. **Structured lookup** answers timetable and module list questions directly from the JSON files, so times and rooms are exact.
 4. **Hybrid retrieval** answers detailed module questions by combining keyword search (BM25) with semantic search (ChromaDB, `all-minilm` embeddings), weighted 50/50.
@@ -133,7 +133,9 @@ Results before and after reworking the matching code (December 2026):
 
 The blind set is the fairest measure: its questions and labels came from a model that only saw the intent definitions and the module list, and it was not used to tune anything. Its remaining misses are listed by the script, for example "where is the campus cafeteria" is still sent to the timetable because of the word "where".
 
-What changed: keywords now match whole words only (the keyword `ects` used to fire inside "subjects"), module names are scored by shared words with common words like "systems" weighted down, and timetable rows whose names the PDF parser cut short ("Physics: Mechanics, Electricity and") are still linked to their module.
+Timetable parsing was measured separately: the earlier text-based parser extracted 27 of the 48 classes in the schedule PDF fully correctly (it dropped every class starting before 10:00 and cut long names short); the column-based parser extracts all 48, checked row by row against the PDF and locked in by a test.
+
+What changed in routing: keywords now match whole words only (the keyword `ects` used to fire inside "subjects"), module names are scored by shared words with common words like "systems" weighted down, and timetable rows whose names the PDF parser cut short ("Physics: Mechanics, Electricity and") are still linked to their module.
 
 ---
 
@@ -145,7 +147,7 @@ ruff check .
 pytest
 ```
 
-The tests in `tests/` cover intent routing, semester extraction, module name matching, timetable lookups and the Ollama HTTP calls. Ollama is replaced with fakes, so the suite runs without a model server. GitHub Actions runs lint and tests on every push to `main` and on pull requests, and checks that the Docker image builds.
+The tests in `tests/` cover intent routing, semester extraction, module name matching, timetable lookups and the Ollama HTTP calls. Ollama is replaced with fakes, so the suite runs without a model server. GitHub Actions runs lint and tests on every push and pull request, and checks that the Docker image builds.
 
 
 ### Project structure
