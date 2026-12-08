@@ -10,3 +10,4 @@ chroma_db
 logs/*.log*
 tests
 requirements-dev.txt
+eval
