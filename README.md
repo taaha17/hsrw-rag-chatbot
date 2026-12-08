@@ -1,249 +1,165 @@
-# zero - ai academic advisor
+# Zero: AI Academic Advisor
 
-ai-powered chatbot for rhine-waal university students to get instant answers about courses, schedules, and academic requirements.
+A local chatbot that answers Rhine-Waal University students' questions about their timetable, modules and study requirements for the Infotronic Systems Engineering program. It runs fully on your own machine with Ollama, so no questions or data leave your computer.
 
-![Version](https://img.shields.io/badge/version-2.0-blue)
-![Python](https://img.shields.io/badge/python-3.11+-green)
+[![CI](https://github.com/taaha17/hsrw-rag-chatbot/actions/workflows/ci.yml/badge.svg)](https://github.com/taaha17/hsrw-rag-chatbot/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.13-green)
 ![License](https://img.shields.io/badge/license-MIT-yellow)
 
----
-
-## features
-
-- **smart query understanding** - detects what you're asking (schedule, modules, general info)
-- **natural language** - ask in your own words, no special syntax needed
-- **schedule information** - class times, rooms, professors, building locations
-- **academic guidance** - module listings, prerequisites, credits, course descriptions
-- **modern chat interface** - web-based, dark theme, conversation history
-- **context-aware** - remembers your semester and degree program
-- **local & private** - runs on your machine, no data sent externally
+<!--
+  Demo placeholder: record a short screen capture of a timetable question and a module question,
+  save it as docs/demo.gif (or .png) and replace this comment with:
+  ![Zero answering a timetable question](docs/demo.gif)
+-->
 
 ---
 
-## quick start
+## Features
 
-### 1. prerequisites
+- **Understands the question first**: works out whether you are asking about your timetable, the modules in a semester, details of one module, or something general, and picks the right data source.
+- **Exact timetable answers**: class times, rooms, professors and building locations come straight from the parsed schedule, not from the language model's memory.
+- **Module guidance**: module lists per semester, electives, credits, prerequisites and descriptions from the module handbook.
+- **Web chat interface**: Gradio app with conversation history and follow-up suggestions.
+- **Local and private**: the language model and embeddings run in Ollama on your machine.
 
-- python 3.11 or higher
-- ollama installed ([download](https://ollama.ai/))
+---
 
-### 2. installation
+## How it works
+
+```mermaid
+flowchart TD
+    Q[Student question] --> I{Intent routing<br/>logic_engine.py}
+    I -->|schedule| S[Timetable lookup<br/>data/class_schedule.json]
+    I -->|modules_list| M[Module list lookup<br/>data/module_map.json]
+    I -->|module_info| R[Hybrid retrieval<br/>BM25 + ChromaDB]
+    I -->|general| R
+    S --> P[Prompt with the exact data]
+    M --> P
+    R --> P
+    P --> L[Llama 3.2 via Ollama]
+    L --> A[Answer]
+```
+
+1. **Ingestion** (`ingest.py`) reads the official PDFs in `data/`. It parses the class schedule into structured JSON (day, time, room, professor), builds a module code to name map from the module handbook, and stores chunks of the handbook and the examination regulations as embeddings in a ChromaDB vector database.
+2. **Intent routing** (`logic_engine.py`) classifies each question with keyword rules, extracts the semester ("3rd semester", "winter") and fuzzy-matches module names to module codes (for example "signals and systems" to `CI_3.02`).
+3. **Structured lookup** answers timetable and module list questions directly from the JSON files, so times and rooms are exact.
+4. **Hybrid retrieval** answers detailed module questions by combining keyword search (BM25) with semantic search (ChromaDB, `all-minilm` embeddings), weighted 50/50.
+5. **Generation** (`chat.py`) sends the retrieved facts and the conversation history to `llama3.2` in Ollama with instructions to answer only from the supplied data.
+
+---
+
+## Quick start
+
+### Prerequisites
+
+- Python 3.13
+- [Ollama](https://ollama.com/) running locally
+
+### Install
 
 ```bash
-# clone repository
 git clone https://github.com/taaha17/hsrw-rag-chatbot.git
 cd hsrw-rag-chatbot
 
-# create virtual environment
-python -m venv venv
-.\venv\Scripts\Activate.ps1  # windows powershell
-# source venv/bin/activate    # linux/mac
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1   # Windows PowerShell
+# source .venv/bin/activate    # Linux / macOS
 
-# install dependencies
 pip install -r requirements.txt
 
-# pull ollama models
 ollama pull all-minilm
 ollama pull llama3.2
 ```
 
-### 3. run
+### Run
 
 ```bash
 python run.py
 ```
 
-this will:
-- check if data exists
-- run ingestion if needed (processes pdfs, creates vector database)
-- launch web interface at http://localhost:7860
+On the first start this builds the vector database from the PDFs, then opens the web interface at http://localhost:7860.
 
-**options:**
-- `python run.py --force` - force re-ingest data
-- `python run.py --ingest` - only ingest, don't start app
+- `python run.py --force` re-ingests the PDFs before starting.
+- `python run.py --ingest` only runs ingestion.
 
 ---
 
-## usage
+## Run with Docker
 
-### example questions
+The image contains the app only. Ollama keeps running on your machine (or any server you point it to), and the container reaches it through the `OLLAMA_URL` environment variable (default `http://host.docker.internal:11434`).
 
-**schedule queries:**
-- "what classes do i have today?"
-- "when is my signals and systems lecture?"
-- "show me my tuesday schedule"
+```bash
+ollama pull all-minilm
+ollama pull llama3.2
 
-**module information:**
-- "what modules are in semester 3?"
-- "tell me about machine learning"
-- "what are the prerequisites for embedded systems?"
+docker build -t zero .
+docker run --name zero -p 7860:7860 zero
+```
 
-**general questions:**
-- "which semester is the internship?"
-- "how many ects is physics?"
+Then open http://localhost:7860. The first start builds the vector database inside the container; `docker start -a zero` reuses it on later runs.
+
+- **Ollama on another host**: `docker run --name zero -p 7860:7860 -e OLLAMA_URL=http://my-server:11434 zero`
+- **Linux hosts**: add `--add-host=host.docker.internal:host-gateway` to `docker run`, and start Ollama with `OLLAMA_HOST=0.0.0.0` so it accepts connections from the container.
 
 ---
 
-## project structure
+## Example questions
+
+**Timetable**
+- "What classes do I have today?"
+- "When is my Signals and Systems lecture?"
+- "Show me my Tuesday schedule"
+
+**Modules**
+- "What modules are in semester 3?"
+- "Tell me about Machine Learning"
+- "What are the prerequisites for Embedded Systems?"
+
+---
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+ruff check .
+pytest
+```
+
+The tests in `tests/` cover intent routing, semester extraction, module name matching, timetable lookups and the Ollama HTTP calls. Ollama is replaced with fakes, so the suite runs without a model server. GitHub Actions runs lint and tests on every push to `main` and on pull requests, and checks that the Docker image builds.
+
+`python eval/routing_eval.py` runs a fixed set of 31 student questions through the routing and lookup code (no Ollama needed) and prints intent accuracy, module match accuracy and how often a timetable question finds the right classes, followed by every miss.
+
+### Project structure
 
 ```
 hsrw-rag-chatbot/
-├── app.py              # gradio web interface
-├── chat.py             # llm interaction & response generation
-├── logic_engine.py     # query intent detection & data filtering
-├── ingest.py           # pdf processing & vector db creation
-├── config.py           # centralized configuration
-├── utils.py            # custom ollama embeddings
-├── run.py              # master startup script
-├── data/               # parsed json data (module map, schedules)
-├── chroma_db/          # vector database
-└── logs/               # application logs
+├── app.py            # Gradio web interface and query handling
+├── chat.py           # prompt building and Ollama chat calls (also a CLI chat loop)
+├── logic_engine.py   # intent detection, semester extraction, module matching, timetable filters
+├── ingest.py         # PDF parsing, JSON export and vector database creation
+├── config.py         # paths, model names, OLLAMA_URL, logging setup
+├── utils.py          # Ollama embeddings over HTTP
+├── run.py            # start script: ingest if needed, then launch the app
+├── data/             # source PDFs and the parsed JSON files
+├── tests/            # pytest suite
+├── eval/             # offline routing evaluation
+└── logs/             # runtime log files (*.log is ignored by git)
 ```
 
----
-      └────┬─────┘  └──────┬───────┘  └─────┬────┘
-           │               │                 │
-           └───────────────┼─────────────────┘
-                           ▼
-                    ┌─────────────┐
-                    │     LLM     │
-                    │  (Ollama)   │
-                    └──────┬──────┘
-                           │
-                           ▼
-                   ┌──────────────┐
-                   │   Response   │
-                   └──────────────┘
-```
+### Logs
 
-### Components
-
-#### 🖥️ **Frontend** (`app.py`)
-- **Gradio interface**: Modern, responsive web UI
-- **User context management**: Degree program and semester tracking
-- **Rich formatting**: Emoji, tables, markdown
-- **Example queries**: Guided user experience
-
-#### 🧠 **Logic Engine** (`logic_engine.py`)
-- **Intent detection**: Classifies query type (schedule, module_list, module_info, general)
-- **Fuzzy matching**: Finds modules even with partial names
-- **Schedule retrieval**: By module, day, or semester
-- **Hybrid routing**: Structured data + RAG
-
-#### 💬 **Chat System** (`chat.py`)
-- **Conversation memory**: Maintains chat history
-- **LLM integration**: Ollama llama3.2
-- **System prompts**: Context-aware instructions
-- **Response generation**: Natural, helpful answers
-
-#### 🔍 **RAG Pipeline** (`ingest.py`)
-- **PDF parsing**: pdfplumber for text extraction
-- **Schedule parser**: Regex-based structured extraction
-- **Module mapping**: JSON storage for fast lookups
-- **Vector embeddings**: ChromaDB + all-minilm
-- **Hybrid retrieval**: BM25 + semantic search
-
-#### ⚙️ **Configuration** (`config.py`)
-- **Degree programs**: Extensible structure
-- **Class type decoder**: L→Lecture, E→Exercise, P→Practical
-- **Room formatter**: "Building 1, Ground Floor, Room 215"
-## how it works
-
-### architecture
-
-```
-user question
-    ↓
-intent detection (what is the user asking?)
-    ↓
-    ├── schedule query → use json data (exact times, rooms)
-    ├── module list → use json data (semester-specific)
-    └── module info → use rag search (detailed descriptions)
-    ↓
-context building
-    ↓
-llm generation (ollama/llama3.2)
-    ↓
-response to user
-```
-
-### technologies
-
-- **python 3.11** - core language
-- **gradio 6.0** - web interface
-- **langchain** - rag framework
-- **chromadb** - vector database
-- **ollama** - local llm server
-  - llama3.2 (chat model)
-  - all-minilm (embeddings)
-- **pdfplumber** - pdf text extraction
-
-### key concepts
-
-**rag (retrieval augmented generation)**
-combines document search with llm generation to provide accurate, source-grounded answers
-
-**intent detection**
-determines what the user is asking for and routes to the appropriate data source
-
-**hybrid search**
-uses both keyword matching (bm25) and semantic search (vectors) for better retrieval
+Runtime logs are written to `logs/`: `zero_chat.log` (conversations), `zero_debug.log` (errors and system events) and `zero_prompts.log` (prompts sent to the model). See `logs/README.md` for details.
 
 ---
 
-## advanced
+## Troubleshooting
 
-### regenerate data
-```bash
-python run.py --force
-```
+**"Could not connect to Ollama"**: start Ollama (`ollama serve`) and check that both models are listed with `ollama list`. In Docker, check `OLLAMA_URL`.
 
-### ingest only (no app launch)
-```bash
-python run.py --ingest
-```
-
-### check logs
-```bash
-# logs are in logs/ directory
-logs/zero_chat.log     # conversation history
-logs/zero_debug.log    # errors and warnings
-logs/zero_prompts.log  # llm prompts for tuning
-```
+**Empty timetable answers**: run `python run.py --force` to re-ingest the PDFs.
 
 ---
 
-## troubleshooting
+## License
 
-**"no module named 'pdfplumber'"**
-```bash
-pip install -r requirements.txt
-```
-
-**"ollama connection error"**
-```bash
-ollama serve
-ollama list  # verify models installed
-```
-
-**"empty schedule returned"**
-```bash
-python run.py --force  # re-ingest data
-```
-
----
-
-## documentation
-
-- **GUIDE.md** - comprehensive technical guide and interview preparation
-- **requirements.txt** - python dependencies
-
----
-
-## license
-
-mit license - see license file
-
----
-
-**built for rhine-waal university students**
+MIT, see [LICENSE](LICENSE).
