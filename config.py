@@ -198,7 +198,9 @@ def setup_logging():
 # Helper function to determine current season
 def get_current_season():
     import datetime
-    month = datetime.datetime.now().month
+    import pytz
+    # the university's calendar, not the machine's (Docker containers default to UTC)
+    month = datetime.datetime.now(pytz.timezone("Europe/Berlin")).month
     # Winter: Oct (10) to Feb (2)
     # Summer: Mar (3) to Sep (9)
     if 3 <= month <= 9:
