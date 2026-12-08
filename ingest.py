@@ -27,6 +27,8 @@ import os
 import shutil
 import json
 import re
+
+import pdfplumber
 from langchain_community.document_loaders import PDFPlumberLoader
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
@@ -155,256 +157,138 @@ def parse_module_handbook(file_path, filename):
 
     return chunks, module_map
 
-def parse_class_schedule(file_path, filename):
-    """
-    Parses a class schedule PDF to extract structured data about class sessions.
-    
-    This parser uses a state machine approach to handle:
-    - Multi-line module names (e.g., "Physics: Mechanics, Electricity and\nMagnetism")
-    - Multi-word professor names (e.g., "Prof. Dr. Ressel", "Ms. Yacizi")
-    - Various room types and codes
-    - Block course information (treated as notes, not parsed separately)
-    
-    The PDF structure is:
-    Time Time Code ModuleName Type Professor Room [Building/Code]
-    12:15 15:30 8313 Physics: Mechanics... L&E Prof. Dr. Ressel Hörsaal 1 01 00 215
-    """
-    print(f"   - Parsing schedule from {filename}...")
-    loader = PDFPlumberLoader(file_path)
-    docs = loader.load()
-    full_text = "\n".join([doc.page_content for doc in docs])
-    lines = full_text.split('\n')
+# Left edge (in PDF points) of each column in the class schedule table. The layout is the
+# same on every page, so each word is assigned to a column by its x position. Reading the
+# plain text instead cannot tell a wrapped module name from a wrapped lecturer name.
+SCHEDULE_COLUMNS = [
+    ("start_time", 0), ("end_time", 65), ("module_code", 105), ("module_name", 130), ("type", 300),
+    ("professor", 325), ("room", 420), ("building", 518), ("floor", 530), ("room_number", 543),
+]
+SEMESTER_RE = re.compile(r"(\d)\.\s*Semester")
+TIME_RE = re.compile(r"^\d{1,2}:\d{2}$")
+DATE_RE = re.compile(r"^\d{2}\.\d{2}\.\d{2},?$")
+DAY_NAMES_EN = {
+    "Monday": "Monday", "Tuesday": "Tuesday", "Wednesday": "Wednesday", "Thursday": "Thursday", "Friday": "Friday",
+    "Montag": "Monday", "Dienstag": "Tuesday", "Mittwoch": "Wednesday", "Donnerstag": "Thursday", "Freitag": "Friday",
+}
 
+
+def _column_of(x0):
+    name = SCHEDULE_COLUMNS[0][0]
+    for col, left in SCHEDULE_COLUMNS:
+        if x0 >= left:
+            name = col
+    return name
+
+
+def _schedule_lines(file_path):
+    """Yields each visual line of the schedule PDF as a list of (x0, text) words."""
+    with pdfplumber.open(file_path) as pdf:
+        for page in pdf.pages:
+            lines = []
+            for w in sorted(page.extract_words(), key=lambda w: (w["top"], w["x0"])):
+                # a row's time and room-code cells sometimes sit 1-2 points above the rest
+                if lines and abs(w["top"] - lines[-1][0]) <= 3:
+                    lines[-1][1].append((w["x0"], w["text"]))
+                else:
+                    lines.append((w["top"], [(w["x0"], w["text"])]))
+            for _, words in lines:
+                yield sorted(words)
+
+
+def _padded_time(t):
+    hours, minutes = t.split(":")
+    return f"{int(hours):02d}:{minutes}"
+
+
+def _room_text(tokens):
+    # "d i g i t a l / o n l i n e" is letter-spaced in the PDF
+    if tokens and all(len(t) == 1 for t in tokens):
+        return "".join(tokens)
+    return " ".join(tokens)
+
+
+def _code(tokens):
+    return tokens[0] if tokens and tokens[0].isdigit() else None
+
+
+def schedule_from_lines(lines):
+    """
+    Turns schedule lines (lists of (x0, text) words) into class entries.
+
+    A line with a start time opens a new class. Lines without one continue the current class:
+    module name and lecturer cells can wrap onto the next line independently, and "Block course:"
+    notes list the dates of block sessions.
+    """
     schedule = []
-    current_day = None
-    current_semester = None
-    
-    # Track if we're continuing a multi-line module name
-    pending_entry = None
-    pending_block_dates = []  # Accumulate block dates for current entry
+    semester = day = entry = None
+    in_block_dates = False
 
-    # Regex patterns for identifying lines
-    semester_pattern = re.compile(r'(\d)\.\s*Semester')
-    day_pattern = re.compile(r'^(Monday|Tuesday|Wednesday|Thursday|Friday|Montag|Dienstag|Mittwoch|Donnerstag|Freitag)')
-    
-    # Main entry pattern: Start time, end time, module code (4 digits)
-    entry_start_pattern = re.compile(r'^(\d{2}:\d{2})\s+(\d{2}:\d{2})\s+(\d{4})\s+(.+)$')
-    
-    # Pattern for block course dates
-    block_date_pattern = re.compile(r'Block course:\s*(.+)')
-    
-    # Pattern to match building/floor/room codes (e.g., "01 01 110" or "7 03 130")
-    # format: building (1-2 digits) + floor (2 digits) + room (3 digits)
-    room_code_pattern = re.compile(r'\b(\d{1,2})\s+(\d{2})\s+(\d{3})\b')
-    
-    # Room types we're looking for
-    room_keywords = ['Hörsaal', 'Seminarraum', 'Labor', 'RAG', 'Cloud Resilience Lab', 
-                     'IOT Lab', 'E-Technik Labor', 'd i g i t a l / o n l i n e', 'tba']
-    
-    # Class type codes (appear before professor name)
-    type_codes = ['L&E', 'L', 'E', 'P', 'PT', 'SL']
-    
-    for line in lines:
-        line = line.strip()
-        
-        # Skip empty lines and footer lines
-        if not line or 'SEITE' in line or 'VON' in line:
+    for words in lines:
+        text = " ".join(t for _, t in words)
+        if "SEITE" in text:
             continue
-
-        # Check for semester marker
-        semester_match = semester_pattern.search(line)
+        semester_match = SEMESTER_RE.search(text)
         if semester_match:
-            # Save any pending entry before switching semester
-            if pending_entry:
-                if pending_block_dates:
-                    pending_entry["block_dates"] = ", ".join(pending_block_dates)
-                schedule.append(pending_entry)
-            
-            current_semester = int(semester_match.group(1))
-            pending_entry = None  # Reset any pending entry
-            pending_block_dates = []  # Reset block dates
+            semester, day, entry = int(semester_match.group(1)), None, None
+            continue
+        if text in DAY_NAMES_EN:
+            day, entry = DAY_NAMES_EN[text], None
             continue
 
-        # Check for day marker
-        day_match = day_pattern.match(line)
-        if day_match:
-            # Save any pending entry before switching day
-            if pending_entry:
-                if pending_block_dates:
-                    pending_entry["block_dates"] = ", ".join(pending_block_dates)
-                schedule.append(pending_entry)
+        cells = {}
+        for x0, token in words:
+            cells.setdefault(_column_of(x0), []).append(token)
 
-            current_day = day_match.group(1)
-            # Normalize German day names to English
-            day_mapping = {
-                'Montag': 'Monday', 'Dienstag': 'Tuesday', 'Mittwoch': 'Wednesday',
-                'Donnerstag': 'Thursday', 'Freitag': 'Friday'
+        starts = cells.get("start_time", [])
+        ends = cells.get("end_time", [])
+        if starts and ends and TIME_RE.match(starts[0]) and TIME_RE.match(ends[0]):
+            entry = {
+                "semester": semester,
+                "day": day,
+                "start_time": _padded_time(starts[0]),
+                "end_time": _padded_time(ends[0]),
+                "module_code": _code(cells.get("module_code")),
+                "module_name": " ".join(cells.get("module_name", [])),
+                "type": " ".join(cells.get("type", [])),
+                "professor": " ".join(cells.get("professor", [])),
+                "room": _room_text(cells.get("room", [])) or "tba",
+                "building": _code(cells.get("building")),
+                "floor": _code(cells.get("floor")),
+                "room_number": _code(cells.get("room_number")),
             }
-            current_day = day_mapping.get(current_day, current_day)
-            pending_entry = None  # Reset any pending entry
-            pending_block_dates = []  # Reset block dates
+            schedule.append(entry)
+            in_block_dates = False
             continue
 
-        # Check if this is the start of a new schedule entry
-        entry_match = entry_start_pattern.match(line)
-        
-        if entry_match:
-            # Save any pending entry from previous iteration (with its block dates)
-            if pending_entry:
-                if pending_block_dates:
-                    pending_entry["block_dates"] = ", ".join(pending_block_dates)
-                schedule.append(pending_entry)
-                pending_entry = None
-                # IMPORTANT: do NOT reset block dates here - they may apply to next entry too
-            
-            start_time = entry_match.group(1)
-            end_time = entry_match.group(2)
-            module_code = entry_match.group(3)
-            rest_of_line = entry_match.group(4)
-            
-            # reset block dates for each new entry
-            pending_block_dates = []
-            
-            # Now parse the rest: ModuleName Type Professor Room [Building Floor RoomNum]
-            module_name = ""
-            class_type = ""
-            professor = ""
-            room = ""
-            building_code = None
-            floor_code = None
-            room_code = None
-            
-            # Find the class type in the line
-            type_found = False
-            for t_code in type_codes:
-                if f' {t_code} ' in rest_of_line:
-                    parts = rest_of_line.split(f' {t_code} ', 1)
-                    module_name = parts[0].strip()
-                    class_type = t_code
-                    after_type = parts[1] if len(parts) > 1 else ""
-                    type_found = True
-                    
-                    # Extract room codes if present (e.g., "01 01 110" or "7 03 130")
-                    room_code_match = room_code_pattern.search(after_type)
-                    if room_code_match:
-                        building_code = room_code_match.group(1)  # building number
-                        floor_code = room_code_match.group(2)     # floor number
-                        room_code = room_code_match.group(3)      # room number (3 digits)
-                        # Remove the codes from after_type for easier processing
-                        after_type = room_code_pattern.sub('', after_type).strip()
-                    
-                    # Now find the room in the after_type section
-                    room_found = False
-                    for room_kw in room_keywords:
-                        if room_kw in after_type:
-                            # Split by the keyword
-                            split_parts = after_type.split(room_kw, 1)
-                            professor = split_parts[0].strip()
-                            
-                            # Capture the room name including any number after it (e.g. "Hörsaal 3")
-                            room_suffix = split_parts[1].strip()
-                            room = f"{room_kw} {room_suffix}".strip()
-                            
-                            room_found = True
-                            break
-                    
-                    if not room_found:
-                        # No room keyword found, treat everything as professor
-                        professor = after_type.strip()
-                        room = "tba"
-                    
-                    break
-            
-            if type_found:
-                # We successfully parsed this entry
-                pending_entry = {
-                    "semester": current_semester,
-                    "day": current_day,
-                    "start_time": start_time,
-                    "end_time": end_time,
-                    "module_code": module_code,
-                    "module_name": module_name,
-                    "type": class_type,
-                    "professor": professor,
-                    "room": room,
-                    "building": building_code,
-                    "floor": floor_code,
-                    "room_number": room_code
-                }
-            else:
-                # Type code not found on this line - skip
-                print(f"⚠️ WARNING: Matched entry pattern but no type found: {line}")
-                pass
-        
-        elif pending_entry:
-            # This is a continuation line - could be:
-            # 1. Block course dates (e.g., "Block course: 29.09.25, 03.11.25, ...")
-            # 2. Rest of professor name (e.g., "Kampmann" after "Prof. Dr. Große-")
-            # 3. Module name continuation
-            # 4. Metadata (skip)
-            
-            # Check for block course dates
-            block_match = block_date_pattern.search(line)
-            if block_match:
-                # Extract all dates from this line and potential continuation lines
-                dates_str = block_match.group(1).strip()
-                # Clean up and store (remove trailing commas)
-                if dates_str and not dates_str.startswith("("):
-                    # Remove trailing comma if present
-                    dates_str = dates_str.rstrip(',')
-                    pending_block_dates.append(dates_str)
-                continue
-            
-            # Check if it's a continuation of block dates (dates without "Block course:" prefix)
-            if pending_block_dates and re.match(r'[\d.,\s]+', line) and '.' in line:
-                # Clean trailing comma
-                clean_line = line.strip().rstrip(',')
-                pending_block_dates.append(clean_line)
-                continue
-            
-            # Skip other metadata lines
-            if any(skip_word in line for skip_word in ["Start:", "biweekly", "Gruppe", "weekly", "SEITE", "VON"]):
-                continue
-            
-            # Check if this looks like a name continuation (for professor)
-            # Professor names ending with "-" usually continue on next line
-            if pending_entry["professor"].endswith("-"):
-                # This line is likely the rest of the professor's name
-                pending_entry["professor"] += line.strip()
-                continue
-            
-            # Check if this looks like building/room codes (numbers with spaces)
-            # Example: "01 01 110" or "7 03 130" (building floor room)
-            if re.match(r'^\d{1,2}\s+\d{2}\s+\d{3}$', line.strip()):
-                # Extract and store room codes
-                room_code_match = room_code_pattern.match(line.strip())
-                if room_code_match:
-                    pending_entry["building"] = room_code_match.group(1)
-                    pending_entry["floor"] = room_code_match.group(2)
-                    pending_entry["room_number"] = room_code_match.group(3)  # fixed: was group(4), should be group(3)
-                continue
-            
-            # If it's a single word and the professor field is short, might be completing the professor name
-            if len(line.split()) == 1 and len(pending_entry["professor"]) < 30:
-                # Could be part of professor name or location
-                if not ("Prof." in pending_entry["professor"] or "Mr." in pending_entry["professor"] or "Ms." in pending_entry["professor"]):
-                    pending_entry["professor"] += " " + line.strip()
-                continue
-            
-            # Otherwise, treat as continuation of module name
-            # Module names can be split across lines (e.g., "Physics: Mechanics, Electricity and\nMagnetism")
-            if len(line) > 2 and not line.startswith(("Prof.", "Mr.", "Ms.", "Dr.", "Block")):
-                # Don't append if it's just numbers (building codes)
-                if not re.match(r'^\d+\s+\d{2}', line):
-                    pending_entry["module_name"] += " " + line.strip()
-    
-    # Don't forget to save the last pending entry with its block dates
-    if pending_entry:
-        if pending_block_dates:
-            pending_entry["block_dates"] = ", ".join(pending_block_dates)
-        schedule.append(pending_entry)
+        if entry is None:
+            continue
+
+        name_part = cells.get("module_name", [])
+        if name_part and name_part[0] == "Block" and name_part[1:2] == ["course:"]:
+            dates = [d.rstrip(",") for d in name_part[2:]]
+            entry["block_dates"] = ", ".join(filter(None, [entry.get("block_dates"), *dates]))
+            in_block_dates = True
+        elif name_part and in_block_dates and all(DATE_RE.match(t) for t in name_part):
+            entry["block_dates"] += ", " + ", ".join(d.rstrip(",") for d in name_part)
+        elif name_part and name_part[0] in ("Start:", "biweekly"):
+            pass
+        elif name_part:
+            entry["module_name"] += " " + " ".join(name_part)
+
+        lecturer_part = cells.get("professor", [])
+        if lecturer_part:
+            joiner = "" if entry["professor"].endswith("-") else " "
+            entry["professor"] += joiner + " ".join(lecturer_part)
 
     return schedule
+
+
+def parse_class_schedule(file_path, filename):
+    """Parses the class schedule PDF into one entry per class session."""
+    print(f"   - Parsing schedule from {filename}...")
+    return schedule_from_lines(_schedule_lines(file_path))
+
 
 def validate_schedule_data(schedule_data, module_map):
     """
