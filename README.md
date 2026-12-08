@@ -6,11 +6,9 @@ A local chatbot that answers Rhine-Waal University students' questions about the
 ![Python](https://img.shields.io/badge/python-3.13-green)
 ![License](https://img.shields.io/badge/license-MIT-yellow)
 
-<!--
-  Demo placeholder: record a short screen capture of a timetable question and a module question,
-  save it as docs/demo.gif (or .png) and replace this comment with:
-  ![Zero answering a timetable question](docs/demo.gif)
--->
+![Zero answering a timetable question and a module prerequisite question](docs/screenshot.png)
+
+<!-- To swap in a screen recording, save it as docs/demo.gif and point the image above to it. -->
 
 ---
 
@@ -117,6 +115,28 @@ Then open http://localhost:7860. The first start builds the vector database insi
 
 ---
 
+## Evaluation
+
+Routing decides which data the language model sees: if a timetable question is not linked to the right module, the model gets no schedule data and has to guess. `python eval/routing_eval.py` runs fixed sets of student questions through the routing and lookup code (no Ollama needed) and reports three numbers:
+
+- **Intent**: the question goes to the right route (timetable, module list, module details, general).
+- **Module match**: the question is linked to the right module code.
+- **Timetable hit**: a timetable question about one module actually finds its classes.
+
+Results before and after reworking the matching code (December 2026):
+
+| Question set | Questions | Intent | Module match | Timetable hit |
+|---|---|---|---|---|
+| Dev set, used while making the changes | 31 | 87% → 100% | 53% → 100% | 44% → 100% |
+| Held-out set, written before the changes | 31 | 77% → 100% | 62% → 95% | 73% → 100% |
+| Blind set, written by a separate language model that never saw the code | 40 | 70% → 90% | 75% → 96% | 67% → 92% |
+
+The blind set is the fairest measure: its questions and labels came from a model that only saw the intent definitions and the module list, and it was not used to tune anything. Its remaining misses are listed by the script, for example "where is the campus cafeteria" is still sent to the timetable because of the word "where".
+
+What changed: keywords now match whole words only (the keyword `ects` used to fire inside "subjects"), module names are scored by shared words with common words like "systems" weighted down, and timetable rows whose names the PDF parser cut short ("Physics: Mechanics, Electricity and") are still linked to their module.
+
+---
+
 ## Development
 
 ```bash
@@ -127,7 +147,6 @@ pytest
 
 The tests in `tests/` cover intent routing, semester extraction, module name matching, timetable lookups and the Ollama HTTP calls. Ollama is replaced with fakes, so the suite runs without a model server. GitHub Actions runs lint and tests on every push to `main` and on pull requests, and checks that the Docker image builds.
 
-`python eval/routing_eval.py` runs a fixed set of 31 student questions through the routing and lookup code (no Ollama needed) and prints intent accuracy, module match accuracy and how often a timetable question finds the right classes, followed by every miss.
 
 ### Project structure
 
@@ -142,7 +161,7 @@ hsrw-rag-chatbot/
 ├── run.py            # start script: ingest if needed, then launch the app
 ├── data/             # source PDFs and the parsed JSON files
 ├── tests/            # pytest suite
-├── eval/             # offline routing evaluation
+├── eval/             # routing evaluation with dev, held-out and blind question sets
 └── logs/             # runtime log files (*.log is ignored by git)
 ```
 
