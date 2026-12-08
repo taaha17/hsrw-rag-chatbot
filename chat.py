@@ -19,7 +19,6 @@ Key Design Principles:
 - Provide contextual help (e.g., ask for semester if not specified)
 """
 
-import os
 import json
 import requests
 from langchain_chroma import Chroma
@@ -32,7 +31,6 @@ from logic_engine import (
     find_code_by_name,
     get_schedule_for_module,
     get_schedule_for_day,
-    get_all_schedule_for_semester,
     detect_query_intent
 )
 from utils import HttpOllamaEmbeddings
@@ -306,11 +304,6 @@ student question: {question}
         for i, msg in enumerate(messages):
             content = msg.get('content', '')
             content_type = type(content).__name__
-            # Safe string conversion
-            if isinstance(content, str):
-                content_preview = content[:100]
-            else:
-                content_preview = str(content)[:100]
             debug_log.debug(f"  Msg {i}: role={msg.get('role')}, type={content_type}, len={len(str(content))}")
         
         response = requests.post(f"{OLLAMA_URL}/api/chat", json=data, timeout=60)
@@ -334,15 +327,15 @@ student question: {question}
             try:
                 error_detail = e.response.json()
                 debug_log.error(f"Ollama error details: {error_detail}")
-            except:
+            except ValueError:
                 debug_log.error(f"Ollama response text: {e.response.text if hasattr(e.response, 'text') else 'N/A'}")
         
         chat_log.error(f"Failed to generate response for: {question}")
-        return f"❌ Chat Error: Could not connect to Ollama. Please ensure Ollama is running."
+        return "❌ Chat Error: Could not connect to Ollama. Please ensure Ollama is running."
     except KeyError as e:
         error_msg = f"Unexpected response format from Ollama: {e}"
         debug_log.error(error_msg)
-        return f"❌ Chat Error: Unexpected response format from LLM"
+        return "❌ Chat Error: Unexpected response format from LLM"
     except Exception as e:
         error_msg = f"Unexpected error in generate_chat_response: {str(e)}"
         debug_log.error(error_msg, exc_info=True)

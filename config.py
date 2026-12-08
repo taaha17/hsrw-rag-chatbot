@@ -75,40 +75,6 @@ WINTER_SEMESTERS = [1, 3, 5, 7]
 SUMMER_SEMESTERS = [2, 4, 6]
 
 
-def get_current_season():
-    """determine if current date is in winter or summer semester"""
-    import pytz
-    from datetime import datetime
-    
-    tz = pytz.timezone('Europe/Berlin')
-    now = datetime.now(tz)
-    month = now.month
-    
-    # winter semester: october (10) to march (3)
-    # summer semester: april (4) to september (9)
-    if month >= 10 or month <= 3:
-        return 'Winter'
-    else:
-        return 'Summer'
-
-
-def is_semester_active(semester: int) -> tuple[bool, str]:
-    """
-    check if given semester has classes in current season
-    
-    returns:
-        (is_active, season) - tuple of boolean and current season name
-    """
-    current_season = get_current_season()
-    
-    if current_season == 'Winter':
-        is_active = semester in WINTER_SEMESTERS
-    else:  # Summer
-        is_active = semester in SUMMER_SEMESTERS
-    
-    return is_active, current_season
-
-
 def decode_class_type(type_code):
     """
     Convert class type shortcode to full name.

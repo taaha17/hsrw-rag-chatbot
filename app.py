@@ -18,8 +18,7 @@ Then open: http://localhost:7860
 
 import gradio as gr
 import json
-import os
-from typing import List, Tuple, Optional
+from typing import List, Tuple
 
 # Import core chatbot logic
 from chat import generate_chat_response, format_module_details_from_rag
@@ -191,8 +190,8 @@ def chat_with_zero(
             return history, ""
         
         # === CRITICAL DEBUG: Log incoming history structure ===
-        debug_log.info(f"="*60)
-        debug_log.info(f"chat_with_zero called")
+        debug_log.info("="*60)
+        debug_log.info("chat_with_zero called")
         debug_log.info(f"Message: {message[:80]}...")
         debug_log.info(f"History type: {type(history)}, length: {len(history)}")
         for i, item in enumerate(history):
@@ -201,7 +200,7 @@ def chat_with_zero(
                 content = item.get('content', '<missing>')
                 content_type = type(content).__name__
                 debug_log.info(f"    role={item.get('role')}, content_type={content_type}, content_preview={str(content)[:50]}...")
-        debug_log.info(f"="*60)
+        debug_log.info("="*60)
         
         # Log the incoming query
         chat_log.info(f"[UI] {message[:80]}... | S{semester}" if len(message) > 80 else f"[UI] {message} | S{semester}")
@@ -370,7 +369,7 @@ No schedule information available for this module in the current academic year.
         history.append({"role": "assistant", "content": response})
         
         # === CRITICAL DEBUG: Verify history structure before return ===
-        debug_log.info(f"Returning from chat_with_zero:")
+        debug_log.info("Returning from chat_with_zero:")
         debug_log.info(f"  History length: {len(history)}")
         if len(history) > 0:
             last_item = history[-1]

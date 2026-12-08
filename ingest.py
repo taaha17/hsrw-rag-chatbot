@@ -27,9 +27,7 @@ import os
 import shutil
 import json
 import re
-import requests
 from langchain_community.document_loaders import PDFPlumberLoader
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
 
@@ -111,7 +109,8 @@ def parse_module_handbook(file_path, filename):
 
     for line in lines:
         line = line.strip()
-        if not line: continue
+        if not line:
+            continue
 
         match = MODULE_PATTERN_RE.match(line)
         
@@ -426,12 +425,10 @@ def validate_schedule_data(schedule_data, module_map):
     
     # check each schedule entry for completeness
     for entry in schedule_data:
-        has_issue = False
         
         # check for missing building codes
         if not entry.get('building') or not entry.get('room_number'):
             stats['missing_building_codes'] += 1
-            has_issue = True
         
         # check for incomplete data
         required_fields = ['semester', 'day', 'start_time', 'end_time', 'module_code', 'module_name', 'professor']
@@ -439,7 +436,6 @@ def validate_schedule_data(schedule_data, module_map):
         if missing_fields:
             stats['incomplete_entries'] += 1
             print(f"  ⚠️  incomplete entry for {entry.get('module_name', 'unknown')}: missing {', '.join(missing_fields)}")
-            has_issue = True
         
         # track which modules have schedules
         if entry.get('module_code'):
@@ -459,7 +455,7 @@ def validate_schedule_data(schedule_data, module_map):
                 pass
     
     # print summary
-    print(f"\\n📊 validation summary:")
+    print("\\n📊 validation summary:")
     print(f"  ✅ total schedule entries: {stats['total_entries']}")
     print(f"  ⚠️  entries missing building codes: {stats['missing_building_codes']}")
     print(f"  ⚠️  incomplete entries: {stats['incomplete_entries']}")
@@ -474,7 +470,7 @@ def validate_schedule_data(schedule_data, module_map):
 def ingest_documents():
     if os.path.exists(DB_PATH):
         shutil.rmtree(DB_PATH)
-        print(f"🧹 Cleared database.")
+        print("🧹 Cleared database.")
 
     all_chunks = []
     master_module_map = {}
@@ -519,12 +515,12 @@ def ingest_documents():
     if all_chunks:
         print(f"🧠 Embedding {len(all_chunks)} chunks...")
         embedding_model = HttpOllamaEmbeddings(model=EMBEDDING_MODEL)
-        vector_store = Chroma.from_documents(
+        Chroma.from_documents(
             documents=all_chunks,
             embedding=embedding_model,
             persist_directory=DB_PATH
         )
-        print(f"✅ Database created.")
+        print("✅ Database created.")
 
 if __name__ == "__main__":
     ingest_documents()

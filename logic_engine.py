@@ -19,7 +19,7 @@ Example Flow:
 """
 
 import re
-from config import WINTER_SEMS, SUMMER_SEMS, ELECTIVE_SEMS, is_semester_active, WINTER_SEMESTERS, SUMMER_SEMESTERS
+from config import WINTER_SEMS, SUMMER_SEMS, ELECTIVE_SEMS, is_semester_active
 from typing import Dict, Any, Optional
 
 def extract_semester_criteria(query: str) -> Dict[str, Optional[Any]]:
@@ -46,8 +46,10 @@ def extract_semester_criteria(query: str) -> Dict[str, Optional[Any]]:
         if match:
             filters["semester_num"] = int(match.group(1))
 
-    if "winter" in query: filters["season"] = "winter"
-    if "summer" in query: filters["season"] = "summer"
+    if "winter" in query:
+        filters["season"] = "winter"
+    if "summer" in query:
+        filters["season"] = "summer"
     
     return filters
 
@@ -83,7 +85,8 @@ def get_modules_from_map(module_map, filters):
     for code, name in module_map.items():
         try:
             parts = code.split('_')
-            if len(parts) < 2: continue
+            if len(parts) < 2:
+                continue
             
             identifier = parts[1].split('.')[0] # '1', '3', 'W', 'K'
             
