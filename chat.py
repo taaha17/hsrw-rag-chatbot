@@ -42,6 +42,7 @@ from config import (
     CHAT_MODEL,
     CHAT_CONTEXT_TOKENS,
     CHAT_TIMEOUT_SECONDS,
+    get_current_season,
     OLLAMA_URL,
     chat_log,
     debug_log,
@@ -205,6 +206,7 @@ MODULE CODE FORMAT:
 - CI_K.YY = Key Competence modules (soft skills, languages, business)
 
 SEMESTER SEASONS:
+- The current season is the {get_current_season()} semester
 - Winter Semesters: 1, 3, 5, 7 (start in September/October)
 - Summer Semesters: 2, 4, 6 (start in March/April)
 - Students can take modules from earlier semesters if the season matches
