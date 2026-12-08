@@ -18,6 +18,7 @@ Example Flow:
 5. Chat.py passes this to LLM for natural language response
 """
 
+import math
 import re
 from config import WINTER_SEMS, SUMMER_SEMS, ELECTIVE_SEMS, is_semester_active
 from typing import Dict, Any, Optional
@@ -107,147 +108,165 @@ def get_modules_from_map(module_map, filters):
             
     return sorted(results)
 
+# Words that say nothing about which module is meant
+QUERY_STOP_WORDS = {
+    "a", "about", "an", "and", "any", "are", "at", "be", "can", "class", "classes", "course", "courses", "day",
+    "do", "does", "for", "go", "have", "how", "i", "in", "is", "it", "lecture", "lectures", "many", "me", "module",
+    "modules", "my", "of", "on", "or", "schedule", "subject", "subjects", "tell", "the", "there", "this", "time",
+    "timing", "to", "what", "when", "where", "which", "who", "will", "with",
+}
+NAME_STOP_WORDS = {"a", "an", "and", "of", "the", "in", "for"}
+# a word shared by this many module names (e.g. "programming", "systems") cannot pick a module on its own
+GENERIC_WORD_MIN_MODULES = 3
+
+
+def _tokens(text):
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def _normalise(text):
+    return " ".join(_tokens(text))
+
+
 def find_code_by_name(query, module_map):
     """
-    Fuzzy search: If user says 'Physics', find 'CI_1.07 Physics...'
-    Returns the Code (e.g., 'CI_1.07') or None.
-    
-    Uses a scoring system to find the best match:
-    - Exact substring match gets highest priority
-    - All query words present gets medium priority
-    - Partial matches get lower priority
+    Find the module a question refers to, e.g. 'when is my physics lecture?' -> 'CI_1.07'.
+    Returns the module code or None.
+
+    Each module name is scored by the words it shares with the question. Words that appear in
+    many module names (like 'systems') count less, a query word may be a prefix of a name word
+    ('lab' -> 'laboratory'), and a full module name inside the question wins outright. A module
+    only matches on a distinctive word or when every word of its name is in the question.
     """
-    query = query.lower()
-    
-    # Ignore common stop words to avoid false positives
-    stop_words = ["module", "course", "subject", "class", "what", "is", "who", "teaches", 
-                  "when", "where", "time", "timing", "schedule", "day", "my", "the", "a", "an"]
-    query_words = [w for w in query.split() if w not in stop_words and len(w) > 2]
-    
+    query_norm = _normalise(query)
+    query_words = [w for w in query_norm.split() if w not in QUERY_STOP_WORDS and len(w) > 2]
     if not query_words:
         return None
 
-    best_match = None
-    best_score = 0
-    
-    for code, name in module_map.items():
-        name_lower = name.lower()
-        score = 0
-        
-        query_phrase = " ".join(query_words)
+    name_words = {code: set(_tokens(name)) - NAME_STOP_WORDS for code, name in module_map.items()}
+    doc_freq = {}
+    for words in name_words.values():
+        for w in words:
+            doc_freq[w] = doc_freq.get(w, 0) + 1
+    n_modules = len(module_map)
 
-        # CRITICAL CHANGE: Prioritize exact or near-exact matches much more heavily.
-        # This prevents "Data Science" from incorrectly matching "Software Engineering".
-        
-        # 1. Exact match (highest score)
-        if query_phrase == name_lower:
-            score = 200
-        # 2. Query is a perfect substring of the name
-        elif query_phrase in name_lower:
-            score = 100
-        # 3. All query words are in the name (less reliable)
-        elif all(word in name_lower for word in query_words):
-            score = 50 + len(query_words) * 10  # Bonus for more words
-        # 4. Partial match (lowest score)
-        else:
-            matching_words = sum(1 for word in query_words if word in name_lower)
-            if matching_words >= len(query_words) / 2 and len(query_words) > 1:
-                score = matching_words * 10
-        
-        if score > best_score:
-            best_score = score
-            best_match = code
-    
-    return best_match if best_score > 0 else None
+    best_code, best_score = None, None
+    for code, words in name_words.items():
+        if not words:
+            continue
+        matched = {w for w in words if any(w == q or w.startswith(q) for q in query_words)}
+        if not matched:
+            continue
+        distinctive = any(doc_freq[w] < GENERIC_WORD_MIN_MODULES for w in matched)
+        if not distinctive and matched != words:
+            continue
+
+        full_name_in_query = f" {_normalise(module_map[code])} " in f" {query_norm} "
+        weight = sum(math.log(n_modules / doc_freq[w]) for w in matched)
+        score = (full_name_in_query, weight, len(matched) / len(words))
+        if best_score is None or score > best_score:
+            best_code, best_score = code, score
+
+    return best_code
 
 
-def detect_query_intent(query):
+SCHEDULE_INDICATORS = [
+    'schedule', 'class', 'classes', 'when', 'time', 'timing', 'timetable', 'today', 'tomorrow', 'day',
+    'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'room', 'where', 'professor', 'instructor',
+    'teacher', 'block', 'block dates',
+]
+# plural nouns: asking about modules in general rather than one module
+LIST_INDICATORS = [
+    'modules', 'subjects', 'courses', 'electives', 'list of', 'what do i study', 'curriculum',
+]
+INFO_INDICATORS = [
+    'tell me about', 'what is', 'who teaches', 'credits', 'ects', 'prerequisites', 'entry requirements',
+    'description', 'workload', 'content', 'objectives',
+]
+
+
+def _mentions(query_norm, phrases):
+    # whole words only (an optional plural s), so 'ects' does not fire inside 'subjects'
+    return any(re.search(rf"\b{re.escape(p)}s?\b", query_norm) for p in phrases)
+
+
+def detect_query_intent(query, module_map=None):
     """
     Analyzes the user's query to determine what type of information they're asking for.
-    
+
     Returns a dictionary with:
     - intent: 'schedule' | 'modules_list' | 'module_info' | 'general'
     - details: Additional context about the query
+
+    If module_map is given, a question that matches no keyword but names a module
+    ('what will I learn in parallel programming?') is treated as a module_info question.
     """
     query_lower = query.lower()
-    
-    # Schedule-related keywords
-    # Note: we explicitly include "block" so questions like
-    # "Are there any block dates?" are routed to schedule logic
-    schedule_indicators = [
-        'schedule', 'class', 'classes', 'when', 'time', 'timing', 'today', 
-        'tomorrow', 'day', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday',
-        'what day', 'which day', 'room', 'where', 'professor', 'instructor', 'teacher',
-        'block', 'block dates'
-    ]
-    
-    # Module list keywords
-    list_indicators = [
-        'what modules', 'what subjects', 'what courses', 'list of', 'modules do i have',
-        'subjects do i have', 'courses do i have', 'what do i study', 'my modules',
-        'my subjects', 'my courses', 'curriculum'
-    ]
-    
-    # Specific module info keywords
-    info_indicators = [
-        'tell me about', 'what is', 'who teaches', 'credits', 'ects', 'prerequisites',
-        'entry requirements', 'description', 'workload', 'content', 'objectives'
-    ]
-    
-    # Check for schedule queries
-    if any(indicator in query_lower for indicator in schedule_indicators):
+    query_norm = _normalise(query)
+
+    if _mentions(query_norm, SCHEDULE_INDICATORS):
         return {
             'intent': 'schedule',
             'needs_semester': 'semester' in query_lower or any(d in query_lower for d in ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th']),
             'needs_day': 'today' in query_lower or any(d in query_lower for d in ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']),
             'specific_module': None  # Will be filled by find_code_by_name
         }
-    
-    # Check for module list queries
-    elif any(indicator in query_lower for indicator in list_indicators):
+
+    if _mentions(query_norm, LIST_INDICATORS):
         return {
             'intent': 'modules_list',
             'needs_semester': True
         }
-    
-    # Check for specific module info queries
-    elif any(indicator in query_lower for indicator in info_indicators):
+
+    if _mentions(query_norm, INFO_INDICATORS) or (module_map and find_code_by_name(query, module_map)):
         return {
             'intent': 'module_info',
             'specific_module': None  # Will be filled by find_code_by_name
         }
-    
-    # Default to general query
-    else:
-        return {
-            'intent': 'general'
-        }
+
+    return {
+        'intent': 'general'
+    }
+
+
+def _schedule_name(name):
+    # timetable rows add "Group 1" etc. to the module name
+    return re.sub(r"\s+group\s+\d+$", "", _normalise(name))
+
 
 def get_schedule_for_module(module_name, schedule_data, module_code=None):
     """
     Retrieves the schedule for a specific module.
-    
+
+    Timetable names don't always equal the handbook names: the PDF parser cuts some long names
+    short ('Physics: Mechanics, Electricity and') and adds group numbers. A row matches when
+    either name contains the other, or when the row name is a cut-off start of the module name
+    of at least three words.
+
     Args:
         module_name: The name of the module to search for
         schedule_data: The list of all schedule entries
-        module_code: Optional module code (e.g., 'CI_3.02') to help narrow search
-    
+        module_code: Optional module code (e.g., 'CI_3.02'), currently unused
+
     Returns:
         List of schedule entries matching the module
     """
+    target = _normalise(module_name)
+    if not target:
+        return []
+
     results = []
-    
-    # If we have a module code, we can also search by the numeric part
-    # e.g., CI_3.02 might have schedule code 8331
-    search_terms = [module_name.lower()]
-    
     for entry in schedule_data:
-        entry_name = entry["module_name"].lower()
-        
-        # Check if any search term appears in the entry name
-        if any(term in entry_name for term in search_terms):
+        entry_name = _schedule_name(entry["module_name"])
+        if not entry_name:
+            continue
+        if (
+            target in entry_name
+            or entry_name in target and len(entry_name.split()) >= 3
+            or entry_name == target
+        ):
             results.append(entry)
-    
+
     return results
 
 

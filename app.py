@@ -206,7 +206,7 @@ def chat_with_zero(
         chat_log.info(f"[UI] {message[:80]}... | S{semester}" if len(message) > 80 else f"[UI] {message} | S{semester}")
         
         # Build context based on query type (similar to chat.py logic)
-        intent_analysis = detect_query_intent(message)
+        intent_analysis = detect_query_intent(message, module_map)
         intent = intent_analysis['intent']
         
         context = ""
@@ -561,7 +561,7 @@ def create_interface():
                 debug_log.debug(f"Generating suggestions for: {last_user_msg[:50]}...")
                 
                 # Detect intent for suggestions
-                intent_analysis = detect_query_intent(last_user_msg)
+                intent_analysis = detect_query_intent(last_user_msg, module_map)
                 intent = intent_analysis['intent']
                 
                 # Generate suggestions

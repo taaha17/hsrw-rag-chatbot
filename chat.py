@@ -385,7 +385,7 @@ def chat_loop():
             context = ""
             
             # Step 1: Detect what the user is asking for
-            intent_analysis = detect_query_intent(query)
+            intent_analysis = detect_query_intent(query, module_map)
             intent = intent_analysis['intent']
             
             # Step 2: Route to the appropriate data source

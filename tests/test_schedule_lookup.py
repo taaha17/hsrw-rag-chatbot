@@ -71,3 +71,15 @@ def test_committed_timetable_is_well_formed(schedule_data):
         assert entry["day"] in DAY_NAMES, entry
         assert 1 <= entry["semester"] <= 7, entry
         assert entry["start_time"] < entry["end_time"], entry
+
+
+def test_schedule_lookup_handles_cut_off_names_and_group_suffixes():
+    rows = [
+        {"module_name": "Physics: Mechanics, Electricity and"},
+        {"module_name": "Fundamentals of Computer Science and Networks Group 2"},
+        {"module_name": "Data Science"},
+    ]
+    assert get_schedule_for_module("Physics: Mechanics, electricity and magnetism", rows) == [rows[0]]
+    assert get_schedule_for_module("Fundamentals of computer science and networks", rows) == [rows[1]]
+    # a short row name must not match every longer module name that starts with it
+    assert get_schedule_for_module("Data science and machine learning", rows) == []

@@ -102,3 +102,38 @@ def test_season_only_query_returns_whole_season(module_map):
 
 def test_no_semester_or_season_returns_nothing(module_map):
     assert get_modules_from_map(module_map, {"semester_num": None, "season": None}) == []
+
+
+def test_keywords_match_whole_words_only():
+    # 'ects' used to fire inside 'subjects' and send list questions to module details
+    assert detect_query_intent("Which subjects will I have next semester?")["intent"] == "modules_list"
+
+
+@pytest.mark.parametrize("query", ["Show all modules for semester 6", "list the electives"])
+def test_plural_module_words_route_to_module_list(query):
+    assert detect_query_intent(query)["intent"] == "modules_list"
+
+
+def test_question_naming_a_module_falls_back_to_module_info(module_map):
+    query = "What will I learn in Parallel Programming?"
+    assert detect_query_intent(query)["intent"] == "general"
+    assert detect_query_intent(query, module_map)["intent"] == "module_info"
+    assert detect_query_intent("How do I register for exams?", module_map)["intent"] == "general"
+
+
+@pytest.mark.parametrize(
+    ("query", "code"),
+    [
+        ("How many ECTS is Physics?", "CI_1.07"),
+        ("Who teaches Computer Networks?", "CI_2.04"),
+        ("Is the microprocessor lab on Thursday?", "CI_3.08"),
+        ("Are there block dates for Fundamentals of Computer Science and Networks?", "CI_1.02"),
+    ],
+)
+def test_find_code_by_name_ignores_filler_and_prefers_full_names(module_map, query, code):
+    assert find_code_by_name(query, module_map) == code
+
+
+@pytest.mark.parametrize("query", ["How long is the bachelor program?", "what programming do we do"])
+def test_generic_words_alone_do_not_pick_a_module(module_map, query):
+    assert find_code_by_name(query, module_map) is None
